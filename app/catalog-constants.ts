@@ -1,4 +1,4 @@
-// Constantes livianas del catálogo — separadas de catalog-data.ts para no arrastrar DEFAULT_PRODUCTS en el bundle del admin
+// Constantes livianas del catálogo
 
 export const CATEGORIES = [
   "Cocinas y Sopletes",

@@ -3,7 +3,7 @@
 import { CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import {
   APP_SETTINGS_KEY, AppSettings, BRANDS, CART_KEY, CATEGORIES,
-  DEFAULT_APP_SETTINGS, DEFAULT_PRODUCTS, Product, Variant,
+  DEFAULT_APP_SETTINGS, Product, Variant,
 } from "./catalog-data";
 import { supabase } from "./lib/supabase";
 
@@ -110,7 +110,8 @@ function Toggle({ on, onChange, accent }: { on: boolean; onChange: () => void; a
 // ─── Main ─────────────────────────────────────────────────────────────────────
 export default function Catalog() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
-  const [products, setProducts] = useState<Product[]>(DEFAULT_PRODUCTS);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [productsReady, setProductsReady] = useState(false);
   const [hydrated, setHydrated] = useState(false);
 
   // Banner slides — must be here (before early return) to satisfy Rules of Hooks
@@ -188,17 +189,19 @@ export default function Catalog() {
         if (s) { try { setSettings({ ...DEFAULT_APP_SETTINGS, ...JSON.parse(s) }); } catch {} }
       });
 
-    // Cargar productos desde Supabase (via API), con fallback a DEFAULT_PRODUCTS
+    // Cargar productos desde Supabase (via API). Si falla, queda lo que está en pantalla y se reintenta
+    let retry: ReturnType<typeof setTimeout> | undefined;
     async function loadProducts() {
-      let base: Product[];
+      let base: Product[] = [];
       try {
         const res = await fetch("/api/products?t=" + Date.now(), { cache: "no-store" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
-        const clean = Array.isArray(data) ? data.filter((p: any) => p != null && p.id != null) : [];
-        base = clean.length > 0 ? clean : DEFAULT_PRODUCTS as Product[];
-      } catch {
-        base = DEFAULT_PRODUCTS as Product[];
+        base = Array.isArray(data) ? data.filter((p: any) => p != null && p.id != null) : [];
+      } catch {}
+      if (base.length === 0) {
+        retry = setTimeout(loadProducts, 5000);
+        return;
       }
 
       // Aplicar imágenes de secciones INGCO si están disponibles
@@ -226,6 +229,7 @@ export default function Catalog() {
         return a.name.localeCompare(b.name);
       });
       setProducts(base);
+      setProductsReady(true);
     }
 
     loadProducts();
@@ -233,7 +237,7 @@ export default function Catalog() {
     const c = localStorage.getItem(CART_KEY);
     if (c) { try { setCart(JSON.parse(c)); } catch { localStorage.removeItem(CART_KEY); } }
     setHydrated(true);
-    return () => clearInterval(interval);
+    return () => { clearInterval(interval); clearTimeout(retry); };
   }, []);
 
   useEffect(() => { if (hydrated) localStorage.setItem(CART_KEY, JSON.stringify(cart)); }, [cart, hydrated]);
@@ -689,7 +693,9 @@ export default function Catalog() {
 
           {/* ── Products grid ─────────────────────────────────────────────── */}
           <main className="catalog-main" style={{ padding: "20px 20px 40px" }}>
-            {filtered.length === 0 ? (
+            {!productsReady ? (
+              <div style={{ textAlign: "center", padding: "80px 20px", color: "#94a3b8", fontSize: 15, fontWeight: 600 }}>Cargando productos…</div>
+            ) : filtered.length === 0 ? (
               <div style={{ textAlign: "center", padding: "80px 20px", color: "#94a3b8" }}>
                 <div style={{ fontSize: 48, marginBottom: 14 }}>🔩</div>
                 <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 6, color: "#475569" }}>Sin resultados</div>

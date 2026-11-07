@@ -10,7 +10,7 @@ export type PriceRow = {
 };
 
 // Fetch all prices from Supabase and merge into product list.
-// Supabase prices take precedence over hardcoded values in catalog-data.ts.
+// Prices from the prices table take precedence over the values in products.
 export async function mergeSupabasePrices(products: Product[]): Promise<Product[]> {
   try {
     const res = await fetch("/api/prices", { cache: "no-store" });

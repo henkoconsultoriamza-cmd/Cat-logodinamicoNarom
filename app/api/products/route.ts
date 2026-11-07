@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { DEFAULT_PRODUCTS } from "../../catalog-data";
 import { requireAdmin } from "../_auth";
 
 export const dynamic = "force-dynamic";
@@ -45,30 +44,6 @@ export async function GET() {
     ]);
 
     if (prodErr) { console.error("products GET error:", prodErr.message); return NextResponse.json([], { status: 200 }); }
-
-    // Auto-seed: si la tabla está vacía, subir DEFAULT_PRODUCTS automáticamente
-    if (!products || products.length === 0) {
-      const sbService = createClient(url, serviceKey, { db: { schema: "catalog" } });
-      const now = new Date().toISOString();
-      const payload = DEFAULT_PRODUCTS.map((p: any) => ({
-        id: String(p.id), sku: String(p.sku ?? "").trim(), name: String(p.name ?? ""),
-        brand: String(p.brand ?? ""), category: String(p.category ?? ""),
-        description: String(p.description ?? ""), image: String(p.image ?? ""),
-        image_color: String(p.imageColor ?? ""), image_icon: String(p.imageIcon ?? ""),
-        tag: p.tag ?? null, price: Number(p.price) || 0,
-        price_retail: p.priceRetail ? Number(p.priceRetail) : null,
-        sale_price: p.salePrice ? Number(p.salePrice) : null,
-        on_sale: Boolean(p.onSale), min_qty: Number(p.minQty) || 1,
-        stock: p.stock != null ? Number(p.stock) : 100,
-        specs: p.specs ?? null, variants: p.variants ?? null,
-        is_deleted: false, updated_at: now,
-      }));
-      for (let i = 0; i < payload.length; i += 500) {
-        await sbService.from("products").upsert(payload.slice(i, i + 500), { onConflict: "id" });
-      }
-      console.log(`Auto-seed: ${payload.length} productos subidos a Supabase`);
-      return NextResponse.json(DEFAULT_PRODUCTS);
-    }
 
     const priceMap = new Map<string, any>();
     for (const pr of prices ?? []) {
