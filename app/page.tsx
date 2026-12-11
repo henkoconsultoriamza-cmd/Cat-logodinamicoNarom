@@ -137,7 +137,6 @@ export default function Catalog() {
   const [selectedVariant, setSelectedVariant] = useState<Variant | null>(null);
   const [detailQty, setDetailQty] = useState(1);
   const [lightbox, setLightbox] = useState<string | null>(null);
-  const [ingcoCodeMap, setIngcoCodeMap] = useState<Record<string, string>>({});  // sku → numeric code
 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
@@ -203,21 +202,6 @@ export default function Catalog() {
         retry = setTimeout(loadProducts, 5000);
         return;
       }
-
-      // Aplicar imágenes de secciones INGCO si están disponibles
-      try {
-        const sectMap = await fetch('/products/ingco_sections/sections_map.json').then(r => r.json());
-        const codeMap: Record<string, string> = sectMap.sku_to_code || {};
-        const imgMap: Record<string, string> = sectMap.code_to_image || {};
-        setIngcoCodeMap(codeMap);
-        base = base.map((x: any) => {
-          if (x.brand === 'INGCO') {
-            const newImg = imgMap[x.sku];
-            if (newImg) return { ...x, image: newImg };
-          }
-          return x;
-        });
-      } catch {}
 
       // Productos con imagen primero, luego por marca y nombre
       base.sort((a: any, b: any) => {
@@ -718,7 +702,7 @@ export default function Catalog() {
                       <div style={{ padding: "10px 12px", flex: 1, display: "flex", flexDirection: "column", gap: 3 }}>
                         <div style={{ fontSize: 9, fontWeight: 800, color: "#94a3b8", letterSpacing: ".12em", textTransform: "uppercase" as const }}>{p.brand}</div>
                         <div style={{ fontSize: 13, fontWeight: 600, color: "#0f172a", lineHeight: 1.35 }}>{p.name}</div>
-                        <div style={{ fontSize: 10, color: "#94a3b8", fontFamily: "monospace", marginTop: 1 }}>{ingcoCodeMap[p.sku] || p.sku}{p.minQty > 1 && <span style={{ marginLeft: 6, color: "#0369a1", fontFamily: "inherit" }}>Mín. {p.minQty} u.</span>}</div>
+                        <div style={{ fontSize: 10, color: "#94a3b8", fontFamily: "monospace", marginTop: 1 }}>{p.sku}{p.minQty > 1 && <span style={{ marginLeft: 6, color: "#0369a1", fontFamily: "inherit" }}>Mín. {p.minQty} u.</span>}</div>
                         <div style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: 8 }}>
                           {user ? (
                             <>
@@ -887,7 +871,7 @@ export default function Catalog() {
             <div style={{ padding: "16px 22px 0", borderBottom: "1px solid var(--border)" }}>
               <div style={{ fontSize: 10, fontWeight: 700, color: "var(--text3)", letterSpacing: ".5px", textTransform: "uppercase" as const, marginBottom: 3 }}>{selected.brand}</div>
               <div style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.25, marginBottom: 4 }}>{selected.name}</div>
-              <div style={{ fontSize: 11, color: "var(--text3)", fontFamily: "monospace", marginBottom: 8 }}>SKU: {ingcoCodeMap[selected.sku] || selected.sku}</div>
+              <div style={{ fontSize: 11, color: "var(--text3)", fontFamily: "monospace", marginBottom: 8 }}>SKU: {selected.sku}</div>
               <p style={{ fontSize: 13, color: "var(--text2)", lineHeight: 1.6, marginBottom: 14 }}>{selected.description}</p>
             </div>
 
