@@ -32,8 +32,7 @@ function Icon({ name, size = 16 }) {
   return null;
 }
 
-export default function PricesTab({ products, getToken }: { products: Product[]; getToken: () => Promise<string> }) {
-  const [supabasePrices, setSupabasePrices] = useState<PriceRow[]>([]);
+export default function PricesTab({ products, getToken, onPricesSaved }: { products: Product[]; getToken: () => Promise<string>; onPricesSaved: (rows: PriceRow[]) => void }) {
   const [search, setSearch]     = useState("");
   const [brandFilter, setBrandFilter] = useState("TODAS");
   const [editing, setEditing]   = useState<Record<string, { price: string; sale_price: string; description: string }>>({});
@@ -52,21 +51,11 @@ export default function PricesTab({ products, getToken }: { products: Product[];
   const [importing, setImporting] = useState(false);
   const [importMsg, setImportMsg] = useState("");
 
-  // Load Supabase prices
-  useEffect(() => {
-    fetch("/api/prices").then(r => r.json()).then(setSupabasePrices).catch(() => {});
-  }, []);
-
   // Marcas reales presentes en los productos
   const brandOptions = Array.from(new Set(products.map(p => p.brand).filter(Boolean))).sort();
 
-  // Merge: products with Supabase overrides applied; _idx garantiza key única aunque SKU esté vacío
-  const merged = products.map((p, _idx) => {
-    const ov = supabasePrices.find(r => r.sku === p.sku && r.brand === p.brand);
-    return ov
-      ? { ...p, _idx, price: ov.price, salePrice: ov.sale_price ?? undefined, onSale: ov.on_sale, description: ov.description ?? p.description }
-      : { ...p, _idx };
-  });
+  // Los precios ya vienen en cada producto (una sola tabla); _idx garantiza key única aunque SKU esté vacío
+  const merged = products.map((p, _idx) => ({ ...p, _idx }));
 
   const filtered = merged.filter(p => {
     const matchBrand = brandFilter === "TODAS" || p.brand === brandFilter;
@@ -105,11 +94,7 @@ export default function PricesTab({ products, getToken }: { products: Product[];
         body: JSON.stringify({ rows: [{ sku: p.sku, brand: p.brand, price, sale_price, on_sale: sale_price != null && sale_price < price, description: ed.description || null }] }),
       });
       if (!res.ok) throw new Error((await res.json()).error);
-      setSupabasePrices(prev => {
-        const next = prev.filter(r => !(r.sku === p.sku && r.brand === p.brand));
-        next.push({ sku: p.sku, brand: p.brand, price, sale_price, on_sale: sale_price != null && sale_price < price, description: ed.description || null });
-        return next;
-      });
+      onPricesSaved([{ sku: p.sku, brand: p.brand, price, sale_price, on_sale: sale_price != null && sale_price < price, description: ed.description || null }]);
       cancelEdit(p);
       setSaveMsg("✓ Guardado");
     } catch (e: any) {
@@ -142,8 +127,7 @@ export default function PricesTab({ products, getToken }: { products: Product[];
         body: JSON.stringify({ rows }),
       });
       if (!res.ok) throw new Error((await res.json()).error);
-      const fresh = await fetch("/api/prices").then(r => r.json());
-      setSupabasePrices(fresh);
+      onPricesSaved(rows);
       setSaveMsg(`✓ ${rows.length} productos actualizados`);
     } catch (e: any) {
       setSaveMsg("Error: " + e.message);
@@ -195,8 +179,7 @@ export default function PricesTab({ products, getToken }: { products: Product[];
         body: JSON.stringify({ rows }),
       });
       if (!res.ok) throw new Error((await res.json()).error);
-      const fresh = await fetch("/api/prices").then(r => r.json());
-      setSupabasePrices(fresh);
+      onPricesSaved(rows);
       setPreview(null);
       setImportMsg(`✓ ${valid.length} precios importados correctamente`);
     } catch (e: any) {

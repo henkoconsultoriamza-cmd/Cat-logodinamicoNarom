@@ -120,6 +120,7 @@ export default function Admin() {
   const [settings, setSettings] = useState(DEFAULT_APP_SETTINGS);
   const [products, setProducts] = useState<any[]>([]);
   const [productsLoading, setProductsLoading] = useState(false);
+  const [productsError, setProductsError] = useState("");
   const [hydrated, setHydrated] = useState(false);
   const [saved, setSaved] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -200,16 +201,8 @@ export default function Admin() {
     const s = localStorage.getItem(APP_SETTINGS_KEY);
     if (s) { try { setSettings({ ...DEFAULT_APP_SETTINGS, ...JSON.parse(s) }); } catch { localStorage.removeItem(APP_SETTINGS_KEY); } }
 
-    // Cargar productos desde Supabase
-    setProductsLoading(true);
-    fetch("/api/products?t=" + Date.now(), { cache: "no-store" })
-      .then(r => r.ok ? r.json() : Promise.reject(r.status))
-      .then(data => {
-        if (Array.isArray(data) && data.length > 0)
-          setProducts(data.filter(p => p != null && p.id != null));
-      })
-      .catch(() => {})
-      .finally(() => setProductsLoading(false));
+    // Cargar productos desde Supabase (con reintentos)
+    reloadProducts();
 
     const sl = localStorage.getItem(BANNER_KEY);
     if (sl) { try { setSlides(JSON.parse(sl)); } catch {} }
@@ -331,13 +324,9 @@ export default function Admin() {
     setSaved(true);
     try {
       const token = await getToken();
-      // Guardar productos y settings en paralelo
-      const [prodRes, settRes] = await Promise.all([
-        fetch("/api/products", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
-          body: JSON.stringify({ products }),
-        }),
+      // Solo la configuración: los productos se guardan uno por uno al editarlos
+      // (reenviarlos todos acá podía pisar precios cargados desde otra pestaña o dispositivo)
+      const [settRes] = await Promise.all([
         fetch("/api/settings", {
           method: "POST",
           headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
@@ -350,8 +339,6 @@ export default function Admin() {
           }}),
         }),
       ]);
-      const prodJson = await prodRes.json();
-      if (prodJson.error) { alert("Error al guardar productos: " + prodJson.error); setSaved(false); return; }
       const settJson = await settRes.json();
       if (settJson.error) { console.warn("Error al guardar settings:", settJson.error); }
     } catch (e: any) {
@@ -362,13 +349,35 @@ export default function Admin() {
     setTimeout(() => setSaved(false), 2500);
   }
 
+  // Lee los productos (con sus precios) desde la API. Reintenta 3 veces; si no puede, avisa y deja lo que había.
   async function reloadProducts() {
     setProductsLoading(true);
-    try {
-      const data = await fetch("/api/products?t=" + Date.now(), { cache: "no-store" }).then(r => r.json());
-      if (Array.isArray(data) && data.length > 0) setProducts(data);
-    } catch {}
+    setProductsError("");
+    for (let i = 0; i < 3; i++) {
+      try {
+        const res = await fetch("/api/products?t=" + Date.now(), { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            setProducts(data.filter(p => p != null && p.id != null));
+            setProductsLoading(false);
+            return;
+          }
+        }
+      } catch {}
+      await new Promise(r => setTimeout(r, 1500 * (i + 1)));
+    }
+    setProductsError("No se pudieron cargar los productos. Revisá la conexión y tocá «Reintentar».");
     setProductsLoading(false);
+  }
+
+  // Después de guardar precios, los refleja en la lista del admin (mismo SKU + marca)
+  function applyPriceRows(rows) {
+    const map = new Map(rows.map(r => [`${r.sku}||${r.brand}`, r]));
+    setProducts(prev => prev.map(p => {
+      const r = map.get(`${p.sku}||${p.brand}`);
+      return r ? { ...p, price: r.price, salePrice: r.sale_price ?? undefined, onSale: r.on_sale, description: r.description ?? p.description } : p;
+    }));
   }
 
   function resetAll() {
@@ -378,41 +387,36 @@ export default function Admin() {
   }
 
   const autoSaveTimers = useRef<Record<string, any>>({});
+  const pendingChanges = useRef<Record<string, Record<string, any>>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
 
   function updateProduct(id: string, key: string, value: any) {
     setProducts(prev => {
       const next = prev.map(p => p.id === id ? { ...p, [key]: value } : p);
-      // Auto-save con debounce de 800ms por producto (un timer independiente por ID)
+      // Auto-save con debounce de 800ms por producto: manda solo los campos que cambiaron
+      pendingChanges.current[id] = { ...(pendingChanges.current[id] ?? {}), [key]: value };
       clearTimeout(autoSaveTimers.current[id]);
       autoSaveTimers.current[id] = setTimeout(async () => {
-        const updated = next.find(p => p.id === id);
-        if (!updated) return;
+        const changes = pendingChanges.current[id];
+        delete pendingChanges.current[id];
+        if (!changes) return;
         setSavingId(id);
-        try {
-          const token = await getToken();
-          if (!token) return;
-          await fetch("/api/products", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
-            body: JSON.stringify({ products: [updated] }),
-          });
-        } catch {}
+        await saveProductChanges(id, changes);
         setSavingId(null);
       }, 800);
       return next;
     });
   }
 
-  // Guarda un único producto a Supabase inmediatamente
-  async function saveOneProduct(updated: any) {
+  // Guarda en Supabase solo los campos indicados de un producto
+  async function saveProductChanges(id: string, changes: Record<string, any>) {
     try {
       const token = await getToken();
       if (!token) { alert("Sesión expirada. Cerrá sesión y volvé a entrar."); return; }
       const res = await fetch("/api/products", {
-        method: "POST",
+        method: "PATCH",
         headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
-        body: JSON.stringify({ products: [updated] }),
+        body: JSON.stringify({ id, changes }),
       });
       const json = await res.json();
       if (json.error) alert("Error al guardar: " + json.error);
@@ -1232,6 +1236,12 @@ export default function Admin() {
                       Cargando productos desde Supabase…
                     </div>
                   )}
+                  {!productsLoading && productsError && (
+                    <div style={{ margin: "16px 0", padding: "14px 16px", borderRadius: 10, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: 13, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                      <span>{productsError}</span>
+                      <button style={{ ...btn("#dc2626"), height: 32, fontSize: 12 }} onClick={reloadProducts}>Reintentar</button>
+                    </div>
+                  )}
                   <div style={{ fontSize: 12, color: N.text3, padding: "12px 0 4px" }}>
                     Productos nuevos: «Descargar planilla» (viene vacía), completala y subila con «Importar Excel». Sin SKU no se carga el producto. Para editar los que ya existen: «Exportar Excel», cambiá lo que necesites y volvé a importar; no modifiques la columna ID interno. Es la misma planilla de Precios.
                   </div>
@@ -1257,7 +1267,7 @@ export default function Admin() {
                               onClick={() => {
                                 const updated = { ...p, stock: p.stock === 0 ? 100 : 0 };
                                 setProducts(prev => prev.map(x => x.id === p.id ? updated : x));
-                                saveOneProduct(updated);
+                                saveProductChanges(p.id, { stock: updated.stock });
                               }}>
                               {p.stock === 0 ? "Con stock" : "Sin stock"}
                             </button>
@@ -1340,7 +1350,7 @@ export default function Admin() {
           )}
           {/* ── PRECIOS ──────────────────────────────────────────────────── */}
           {activeTab === "prices" && (
-            <PricesTab products={products} getToken={getToken} />
+            <PricesTab products={products} getToken={getToken} onPricesSaved={applyPriceRows} />
           )}
 
           {/* ── BANNER ───────────────────────────────────────────────────── */}

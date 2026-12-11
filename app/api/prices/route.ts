@@ -1,24 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
 import { requireAdmin } from "../_auth";
+import { catalogDb, hasDbConfig, withRetry } from "../_db";
 
-const url        = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
-// GET — public, returns all prices
+// Los precios viven en catalog.products (una sola tabla). Esta ruta lee y escribe ahí.
+
+// GET — público, un precio por SKU + marca
 export async function GET() {
-  if (!url || !serviceKey) return NextResponse.json([]);
-  try {
-    const sb = createClient(url, serviceKey, { db: { schema: "catalog" } });
-    const { data, error } = await sb.from("prices").select("sku, brand, price, sale_price, on_sale, description");
-    if (error) { console.error("Supabase prices error:", error.message, error.code); return NextResponse.json([]); }
-    return NextResponse.json(data ?? []);
-  } catch {
-    return NextResponse.json([]);
+  if (!hasDbConfig()) return NextResponse.json({ error: "Falta configurar Supabase" }, { status: 503 });
+  const sb = catalogDb();
+  const { data, error } = await withRetry(() =>
+    sb.from("products").select("sku, brand, price, sale_price, on_sale, description").eq("is_deleted", false).limit(10000)
+  );
+  if (error) {
+    console.error("prices GET error:", error.code, error.message);
+    return NextResponse.json({ error: "No se pudieron leer los precios" }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
+  const seen = new Map<string, any>();
+  for (const r of data ?? []) {
+    const k = `${r.sku}||${r.brand}`;
+    if (!seen.has(k)) seen.set(k, r);
+  }
+  const resp = NextResponse.json(Array.from(seen.values()));
+  resp.headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
+  return resp;
 }
 
-// POST — admin only, upsert one or many rows
+// POST — admin only. Cambia el precio de todos los productos con ese SKU + marca.
 // Body: { rows: Array<{ sku, brand, price, sale_price?, on_sale?, description? }> }
 export async function POST(req: NextRequest) {
   const authErr = await requireAdmin(req);
@@ -37,22 +47,24 @@ export async function POST(req: NextRequest) {
     if (salePrice !== null && salePrice <= 0) return NextResponse.json({ error: `Precio con descuento debe ser mayor a 0 (SKU: ${sku})` }, { status: 400 });
   }
 
-  const sb = createClient(url, serviceKey, { db: { schema: "catalog" } });
-  const seen = new Map<string, any>();
-  for (const r of rows) {
-    seen.set(`${String(r.sku).trim()}||${String(r.brand ?? "").trim()}`, {
-      sku:         String(r.sku).trim(),
-      brand:       String(r.brand ?? "").trim(),
-      price:       Number(r.price),
-      sale_price:  r.sale_price != null ? Number(r.sale_price) : null,
-      on_sale:     Boolean(r.on_sale),
-      description: r.description ?? null,
-      updated_at:  new Date().toISOString(),
-    });
-  }
-  const payload = Array.from(seen.values());
+  const payload = rows.map((r: any) => ({
+    sku:         String(r.sku).trim(),
+    brand:       String(r.brand ?? "").trim(),
+    price:       Number(r.price),
+    sale_price:  r.sale_price != null ? Number(r.sale_price) : null,
+    on_sale:     Boolean(r.on_sale),
+    description: r.description ?? null,
+  }));
 
-  const { error } = await sb.from("prices").upsert(payload, { onConflict: "sku,brand" });
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ ok: true, updated: payload.length });
+  const sb = catalogDb();
+  let updated = 0;
+  const notFound: string[] = [];
+  // Lotes de 1000 para no mandar un cuerpo gigante
+  for (let i = 0; i < payload.length; i += 1000) {
+    const { data, error } = await withRetry(() => sb.rpc("update_product_prices", { rows: payload.slice(i, i + 1000) }));
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    updated += Number((data as any)?.updated ?? 0);
+    notFound.push(...(((data as any)?.not_found ?? []) as string[]));
+  }
+  return NextResponse.json({ ok: true, updated, notFound });
 }
