@@ -108,6 +108,11 @@ function Toggle({ on, onChange, accent }: { on: boolean; onChange: () => void; a
 }
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
+// Mail completo: algo@dominio.ext (con punto y extensión de al menos 2 letras)
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
+function emailValido(e: string) { return EMAIL_RE.test(e.trim()); }
+const EMAIL_INVALIDO = "Revisá el email: tiene que estar completo, por ejemplo nombre@gmail.com";
+
 export default function Catalog() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [products, setProducts] = useState<Product[]>([]);
@@ -350,8 +355,9 @@ export default function Catalog() {
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setLoginError("");
+    if (!emailValido(loginEmail)) { setLoginError(EMAIL_INVALIDO); return; }
     setLoginLoading(true);
-    const { data, error } = await supabase.auth.signInWithPassword({ email: loginEmail, password: loginPass });
+    const { data, error } = await supabase.auth.signInWithPassword({ email: loginEmail.trim(), password: loginPass });
     setLoginLoading(false);
     if (error) { setLoginError("Email o contraseña incorrectos"); return; }
     // Verificar que el admin haya confirmado la cuenta
@@ -372,10 +378,11 @@ export default function Catalog() {
       setRegMsg("Completá todos los campos");
       return;
     }
+    if (!emailValido(loginEmail)) { setRegMsg(EMAIL_INVALIDO); return; }
     if (loginPass.length < 6) { setRegMsg("La contraseña debe tener al menos 6 caracteres"); return; }
     setLoginLoading(true);
     const { error } = await supabase.auth.signUp({
-      email: loginEmail,
+      email: loginEmail.trim().toLowerCase(),
       password: loginPass,
       options: {
         data: { name: regName, business: regBusiness, phone: regPhone, address: regAddress },
@@ -1016,7 +1023,8 @@ export default function Catalog() {
                   </button>
                   <button type="button" onClick={async () => {
                     if (!loginEmail) { setLoginError("Ingresá tu email para recuperar la contraseña"); return; }
-                    const { error } = await supabase.auth.resetPasswordForEmail(loginEmail, {
+                    if (!emailValido(loginEmail)) { setLoginError(EMAIL_INVALIDO); return; }
+                    const { error } = await supabase.auth.resetPasswordForEmail(loginEmail.trim(), {
                       redirectTo: `${window.location.origin}/reset-password`,
                     });
                     if (error) setLoginError("Error: " + error.message);
