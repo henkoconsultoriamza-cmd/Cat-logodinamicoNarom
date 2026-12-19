@@ -400,6 +400,7 @@ export default function Catalog() {
   };
   const VISIBLE_BRANDS = useMemo(() => {
     const brandsInProducts = new Set(products.map(p => p.brand).filter(b => b && b.trim() !== ""));
+    brandsInProducts.add("OTROS"); // siempre visible, aunque todavía no tenga productos
     const subBrands = new Set(Object.values(BRAND_GROUPS).flat());
     const parentBrands = new Set(Object.keys(BRAND_GROUPS));
     return [...brandsInProducts]
