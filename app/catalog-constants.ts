@@ -85,6 +85,10 @@ export const BRANDS = [
   "GAMA PINTURAS",
   "TELPLAST",
   "SINTEPLAST",
+  "ALIAFOR",
+  "PENETRIT",
+  "REFRIWATER",
+  "OTROS", // productos sin marca o de marcas sueltas; va siempre al final
 ] as const;
 
 export const APP_SETTINGS_KEY = "mota_app_settings_v1";

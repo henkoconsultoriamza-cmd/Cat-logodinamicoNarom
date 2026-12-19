@@ -87,6 +87,7 @@ export const BRANDS = [
   "ALIAFOR",
   "PENETRIT",
   "REFRIWATER",
+  "OTROS",
 ] as const;
 
 export type Brand = typeof BRANDS[number];

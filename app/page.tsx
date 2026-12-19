@@ -404,7 +404,7 @@ export default function Catalog() {
     const parentBrands = new Set(Object.keys(BRAND_GROUPS));
     return [...brandsInProducts]
       .filter(b => !subBrands.has(b) || parentBrands.has(b))
-      .sort();
+      .sort((a, b) => (a === "OTROS" ? 1 : 0) - (b === "OTROS" ? 1 : 0) || a.localeCompare(b));
   }, [products]);
 
   function expandBrands(selected: string[]): string[] {
